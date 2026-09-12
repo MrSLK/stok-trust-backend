@@ -12,6 +12,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   Req,
   Res,
@@ -28,6 +29,7 @@ import { Roles } from "./../../libs/common/src/decorators/users.decorator";
 import { CreateStokvelPolicyDto } from "./dto/create-stokvel-policy.dto";
 import { DownloadConstitutionDto } from "./dto/download-constitution.dto";
 import { CreateStokvelInviteDto } from "./dto/create-stokvel-invite.dto";
+import { UpdateStokvelInviteDto } from "./dto/update-stokvel-invite";
 
 @ApiTags("Stokvels")
 @Controller("stokvels")
@@ -77,6 +79,55 @@ export class StokvelController {
     @CurrentUser() user: AuthenticatedUser
   ) {
     return this.stokvelService.findAll(Number(page), Number(size), searchText, user);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(SystemRole.USER, SystemRole.ADMIN)
+  @Get("/:stokvelId/members")
+  @ApiOperation({ summary: "Get all members of a stokvel with pagination and search" })
+  @ApiParam({
+    name: "stokvelId",
+    type: String,
+    description: "Stokvel ID",
+    example: "stk123456"
+  })
+  @ApiQuery({
+    name: "page",
+    required: false,
+    type: Number,
+    example: 1
+  })
+  @ApiQuery({
+    name: "size",
+    required: false,
+    type: Number,
+    example: 10
+  })
+  @ApiQuery({
+    name: "searchText",
+    required: false,
+    type: String,
+    example: "shiba"
+  })
+  @ApiResponse({
+    status: 200,
+    description: "Paginated list of stokvel members"
+  })
+  getStokvelMembers(
+    @Param("stokvelId") stokvelId: string,
+    @Query("page") page: number = 1,
+    @Query("size") size: number = 10,
+    @Query("searchText") searchText: string
+  ) {
+    return this.stokvelService.getStokvelMembers(Number(page), Number(size), searchText, stokvelId);
+  }
+
+  @Get(":code/get-by-code")
+  @ApiOperation({ summary: "Get invite details by code (public)" })
+  @ApiResponse({ status: 200, description: "Invite, stokvel & constitution details" })
+  @ApiResponse({ status: 404, description: "Invite not found" })
+  getByCode(@Param("code") code: string) {
+    return this.stokvelService.getByCode(code);
   }
 
   @Get(":id")
@@ -153,6 +204,18 @@ export class StokvelController {
   @ApiResponse({ status: 200, description: "Stokvel deleted successfully" })
   async remove(@Param("id") id: string) {
     return this.stokvelService.remove(id);
+  }
+
+  @Put(":code/update-invite")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(SystemRole.USER)
+  @ApiOperation({
+    summary: "Accept an invite (authenticated)",
+    description: "Links the authenticated user to the invite. User's email must match the invite email."
+  })
+  updateInvite(@Param("code") code: string, @Req() req: any, @Body() body: UpdateStokvelInviteDto) {
+    const userId = req.user?.userId ?? req.user?._id ?? req.user?.sub;
+    return this.stokvelService.updateInvite(code, userId, body.newInviteStatus);
   }
 
   @Post("/create-constitution")

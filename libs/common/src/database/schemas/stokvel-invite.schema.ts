@@ -3,6 +3,7 @@ import { Prop, Schema, SchemaFactory } from "@nestjs/mongoose";
 import { HydratedDocument } from "mongoose";
 import { Stokvel } from "./stokvel.schema";
 import { User } from "./user.schema";
+import { StokvelInviteStatus } from "./../../enums/stokvel-invite.enum";
 
 const stringUtils = new StringManipulation();
 
@@ -28,14 +29,18 @@ export class StokvelInvite {
   cellNumber: string;
 
   // Shown in the UI and embedded in the invite link
-  @Prop({ type: String, required: true })
+  @Prop({ type: String, required: true, unique: true })
   inviteCode: string;
 
   @Prop({ type: String, ref: Stokvel.name, required: true })
   stokvelId: string;
 
-  @Prop({ type: Boolean, default: false })
-  inviteAccepted: boolean;
+  @Prop({
+    type: String,
+    default: StokvelInviteStatus.PENDING,
+    enum: Object.values(StokvelInviteStatus)
+  })
+  inviteStatus: StokvelInviteStatus;
 
   // null until the invitee registers / uses the link
   @Prop({ type: String, ref: User.name, default: null })

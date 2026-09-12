@@ -6,6 +6,7 @@ import { StokvelPolicy, StokvelPolicySchema } from "./../../libs/common/src/data
 import { MonthlyContribution, MonthlyContributionSchema } from "./../../libs/common/src/database/schemas/monthly-contribution.schema";
 import { StokvelMembership, StokvelMembershipSchema } from "./../../libs/common/src/database/schemas/stokvel-membership.schema";
 import { StokvelInvite, StokvelInviteSchema } from "./../../libs/common/src/database/schemas/stokvel-invite.schema";
+import { User, UserSchema } from "./../../libs/common/src/database/schemas/user.schema";
 import { StokvelRepository } from "./stokvel.repository";
 import { Module } from "@nestjs/common";
 import { StokvelService } from "./stokvel.service";
@@ -21,7 +22,8 @@ import { CommunicationService } from "./../../libs/common/src/utils/send-communi
       { name: StokvelPolicy.name, schema: StokvelPolicySchema },
       { name: MonthlyContribution.name, schema: MonthlyContributionSchema },
       { name: StokvelMembership.name, schema: StokvelMembershipSchema },
-      { name: StokvelInvite.name, schema: StokvelInviteSchema }
+      { name: StokvelInvite.name, schema: StokvelInviteSchema },
+      { name: User.name, schema: UserSchema }
     ]),
     StokvelMembershipModule
   ],

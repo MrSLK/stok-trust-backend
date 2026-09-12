@@ -26,9 +26,6 @@ export class Stokvel {
   @Prop({ type: String, required: true })
   type: string;
 
-  @Prop({ type: String, required: true, unique: true })
-  inviteCode: string;
-
   @Prop({ type: Number, required: true })
   monthlyContribution: number;
 
