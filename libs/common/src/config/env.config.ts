@@ -20,6 +20,11 @@ export default (): ConfigProps => ({
   google: {
     userEmail: process.env.USER_EMAIL || "",
     apiKey: process.env.EMAIL_API_KEY || ""
+  },
+  cloudinary: {
+    cloudName: process.env.CLOUDINARY_CLOUD_NAME || "",
+    apiKey: process.env.CLOUDINARY_API_KEY || "",
+    apiSecret: process.env.CLOUDINARY_API_SECRET || ""
   }
 });
 

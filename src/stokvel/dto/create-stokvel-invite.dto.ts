@@ -1,5 +1,6 @@
 import { ApiProperty } from "@nestjs/swagger";
-import { IsEmail, IsNotEmpty, IsString, Matches } from "class-validator";
+import { IsEmail, IsEnum, IsNotEmpty, IsOptional, IsString, Matches } from "class-validator";
+import { MemberRole } from "../../../libs/common/src/enums/member-role.enum";
 
 export class CreateStokvelInviteDto {
   @ApiProperty({ example: "Thabo" })
@@ -23,4 +24,9 @@ export class CreateStokvelInviteDto {
     message: "cellNumber must be a valid phone number"
   })
   cellNumber: string;
+
+  @ApiProperty({ enum: MemberRole, required: false, default: MemberRole.MEMBER })
+  @IsOptional()
+  @IsEnum(MemberRole)
+  role?: MemberRole;
 }

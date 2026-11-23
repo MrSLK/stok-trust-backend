@@ -5,13 +5,16 @@ export const sendStokvelInviteTemplate = (opts: {
   stokvelName: string;
   inviteCode: string;
   inviteLink: string;
+  isAdministrator?: boolean;
 }): string => {
+  const invitationDescription = opts.isAdministrator
+    ? `you've been invited to join <strong>${opts.stokvelName}</strong> as an administrator on Stokvel App.`
+    : `you've been invited to join <strong>${opts.stokvelName}</strong> on Stokvel App.`;
   const body = `
       <div style="font-family: Arial, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px;">
         <h2 style="color: #0f172a; margin-top: 0;">You've been invited!</h2>
         <p style="color: #475569; font-size: 14px; line-height: 1.6;">
-          Hi ${opts.firstName}, you've been invited to join
-          <strong>${opts.stokvelName}</strong> on Stokvel App.
+          Hi ${opts.firstName}, ${invitationDescription}
         </p>
         <div style="text-align: center; margin: 24px 0;">
           <span style="display: inline-block; font-size: 24px; font-weight: bold; letter-spacing: 4px; background: #f1f5f9; padding: 12px 24px; border-radius: 8px; color: #0f172a;">

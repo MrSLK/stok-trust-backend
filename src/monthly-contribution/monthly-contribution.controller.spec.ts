@@ -4,11 +4,15 @@ import { MonthlyContributionService } from "./monthly-contribution.service";
 
 describe("MonthlyContributionController", () => {
   let controller: MonthlyContributionController;
+  const service = {
+    getForUser: jest.fn(),
+    createForUser: jest.fn()
+  };
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [MonthlyContributionController],
-      providers: [MonthlyContributionService]
+      providers: [{ provide: MonthlyContributionService, useValue: service }]
     }).compile();
 
     controller = module.get<MonthlyContributionController>(MonthlyContributionController);

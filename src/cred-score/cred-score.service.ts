@@ -10,12 +10,21 @@ export class CredScoreService {
     private readonly credScoreCalculator: CredScoreCalculator
   ) {}
 
-  // 🔹 Ensure record exists
   async getOrCreate(userId: string) {
     let record = await this.credScoreRepository.findOne({ userId });
 
     if (!record) {
-      record = await this.credScoreRepository.create({ userId });
+      record = await this.credScoreRepository.createDocument({ userId });
+    } else {
+      const currentScore = this.credScoreCalculator.calculateCredScore(record);
+      const needsRejectedPaymentMigration = typeof record.rejectedPayments !== "number";
+      if (needsRejectedPaymentMigration) {
+        record.rejectedPayments = 0;
+      }
+      if (record.credScore !== currentScore || needsRejectedPaymentMigration) {
+        record.credScore = currentScore;
+        await record.save();
+      }
     }
 
     return record;
@@ -50,6 +59,14 @@ export class CredScoreService {
 
     r.missedPayments++;
     r.currentStreak = 0;
+
+    await this.recalculate(r);
+  }
+
+  async handleRejectedPayment(userId: string) {
+    const r = await this.getOrCreate(userId);
+
+    r.rejectedPayments++;
 
     await this.recalculate(r);
   }

@@ -25,6 +25,9 @@ export class PaymentProof {
   @Prop({ type: String, required: true })
   fileUrl: string;
 
+  @Prop({ type: String, required: true })
+  fileName: string;
+
   @Prop({
     required: true,
     enum: Object.values(PaymentStatus),
@@ -34,6 +37,12 @@ export class PaymentProof {
 
   @Prop({ type: String, default: null })
   note?: string;
+
+  @Prop({ type: String, ref: User.name, default: null })
+  reviewedBy?: string;
+
+  @Prop({ type: Date, default: null })
+  reviewedAt?: Date;
 
   @Prop({ type: Date, default: new Date() })
   createdAt: Date;

@@ -21,4 +21,9 @@ export interface ConfigProps {
     userEmail: string;
     apiKey: string;
   };
+  cloudinary: {
+    cloudName: string;
+    apiKey: string;
+    apiSecret: string;
+  };
 }

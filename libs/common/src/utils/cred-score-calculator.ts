@@ -4,11 +4,11 @@ import { Injectable } from "@nestjs/common";
 @Injectable()
 export class CredScoreCalculator {
   calculateCredScore(stats: CredScoreStats): number {
-    let score = 100;
+    let score = 50;
 
     // 📊 Payment behavior
     score += stats.onTimePayments * 2;
-    score -= stats.latePayments * 4;
+    score -= stats.latePayments * 2;
     score -= stats.missedPayments * 12;
 
     // ⚖️ Claims

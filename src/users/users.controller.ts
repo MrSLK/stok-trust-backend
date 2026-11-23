@@ -1,13 +1,20 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete, Query } from "@nestjs/common";
+import { Controller, Get, Post, Body, Patch, Param, Delete, Query, UseGuards } from "@nestjs/common";
 import { ApiTags, ApiOperation, ApiResponse, ApiParam } from "@nestjs/swagger";
 import { UsersService } from "./users.service";
 import { UserDto } from "./dto/user.dto";
 import { UserQueryDto } from "./dto/user-query.dto";
+import { CurrentUser } from "../../libs/common/src/auth/decorators/current-user.decorator";
+import { AuthenticatedUser } from "../../libs/common/src/interfaces/authenticated-user.interface";
+import { JwtAuthGuard } from "../../libs/common/src/jwt-auth/guards/jwt-auth.guard";
+import { StokvelService } from "../stokvel/stokvel.service";
 
 @ApiTags("users") // Groups these endpoints in the UI
 @Controller("users")
 export class UsersController {
-  constructor(private readonly usersService: UsersService) {}
+  constructor(
+    private readonly usersService: UsersService,
+    private readonly stokvelService: StokvelService
+  ) {}
 
   @Post()
   @ApiOperation({ summary: "Create a new user" })
@@ -21,6 +28,14 @@ export class UsersController {
   @ApiResponse({ status: 200, description: "List of users with metadata." })
   findAll(@Query() query: UserQueryDto) {
     return this.usersService.findAll(query);
+  }
+
+  @Get("me/invites")
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: "Get the current user's stokvel invites" })
+  @ApiResponse({ status: 200, description: "Invites for the authenticated user" })
+  getMyInvites(@CurrentUser() user: AuthenticatedUser) {
+    return this.stokvelService.getInvitesForUser(user._id);
   }
 
   @Get(":id")

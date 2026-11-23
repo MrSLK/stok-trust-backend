@@ -30,6 +30,7 @@ import { CreateStokvelPolicyDto } from "./dto/create-stokvel-policy.dto";
 import { DownloadConstitutionDto } from "./dto/download-constitution.dto";
 import { CreateStokvelInviteDto } from "./dto/create-stokvel-invite.dto";
 import { UpdateStokvelInviteDto } from "./dto/update-stokvel-invite";
+import { MakeStokvelAdminDto } from "./dto/make-stokvel-admin.dto";
 
 @ApiTags("Stokvels")
 @Controller("stokvels")
@@ -207,15 +208,14 @@ export class StokvelController {
   }
 
   @Put(":code/update-invite")
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(SystemRole.USER)
+  @UseGuards(JwtAuthGuard)
+  @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
   @ApiOperation({
-    summary: "Accept an invite (authenticated)",
-    description: "Links the authenticated user to the invite. User's email must match the invite email."
+    summary: "Accept or decline an invite",
+    description: "The authenticated user's email must match the invite. Accepted and declined invites are final."
   })
-  updateInvite(@Param("code") code: string, @Req() req: any, @Body() body: UpdateStokvelInviteDto) {
-    const userId = req.user?.userId ?? req.user?._id ?? req.user?.sub;
-    return this.stokvelService.updateInvite(code, userId, body.newInviteStatus);
+  updateInvite(@Param("code") code: string, @CurrentUser() user: AuthenticatedUser, @Body() body: UpdateStokvelInviteDto) {
+    return this.stokvelService.updateInvite(code, user._id, body.newInviteStatus);
   }
 
   @Post("/create-constitution")
@@ -393,17 +393,36 @@ export class StokvelController {
 
   @Post("/:stokvelId/invites")
   @UseGuards(JwtAuthGuard)
+  @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
   @ApiOperation({
     summary: "Invite someone to join a stokvel",
-    description: "Creates a stokvel-invite record and emails the invitee a link + invite code."
+    description:
+      "Creates a stokvel-invite record and emails the invitee a link + invite code. Set role to administrator to grant admin status when the invite is accepted; only an active stokvel administrator may do this."
   })
   @ApiParam({ name: "stokvelId", example: "STV-2026-0001" })
   @ApiResponse({ status: 201, description: "Invite created and email sent" })
   @ApiResponse({ status: 400, description: "Invite already pending for this email" })
+  @ApiResponse({ status: 403, description: "Only an active stokvel administrator may grant administrator status" })
+  @ApiResponse({ status: 409, description: "The stokvel has reached its administrator limit" })
   @ApiResponse({ status: 404, description: "Stokvel not found" })
-  // @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
   createInvite(@Param("stokvelId") stokvelId: string, @Body() dto: CreateStokvelInviteDto, @Req() req: any) {
     const invitedBy = req.user?.userId ?? req.user?._id ?? req.user?.sub;
     return this.stokvelService.createInvite(stokvelId, dto, invitedBy);
+  }
+
+  @Put(":stokvelId/make-user-admin")
+  @UseGuards(JwtAuthGuard)
+  @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
+  @ApiOperation({
+    summary: "Make an existing stokvel member an administrator",
+    description: "Only an active stokvel administrator can promote an active member."
+  })
+  @ApiParam({ name: "stokvelId", example: "STV-2026-0001" })
+  @ApiBody({ type: MakeStokvelAdminDto })
+  @ApiResponse({ status: 200, description: "Member promoted to administrator" })
+  @ApiResponse({ status: 403, description: "Only an active stokvel administrator may promote members" })
+  @ApiResponse({ status: 409, description: "The stokvel has reached its administrator limit" })
+  async makeUserAdmin(@Param("stokvelId") stokvelId: string, @Body() dto: MakeStokvelAdminDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.stokvelService.makeUserAdmin(stokvelId, dto.userId, user._id);
   }
 }

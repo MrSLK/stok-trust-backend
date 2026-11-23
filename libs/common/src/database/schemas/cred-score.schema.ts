@@ -20,6 +20,7 @@ export class CredScore {
   @Prop({ default: 0 }) onTimePayments: number;
   @Prop({ default: 0 }) latePayments: number;
   @Prop({ default: 0 }) missedPayments: number;
+  @Prop({ default: 0 }) rejectedPayments: number;
 
   // ⚖️ Claims
   @Prop({ default: 0 }) activeClaims: number;
@@ -34,7 +35,7 @@ export class CredScore {
   @Prop({ default: 0 }) longestStreak: number;
 
   // ⭐ Final Score
-  @Prop({ default: 100 }) credScore: number;
+  @Prop({ default: 50 }) credScore: number;
 
   @Prop({ type: Date, default: new Date() })
   createdAt: Date;

@@ -5,9 +5,10 @@ import { UsersService } from "./users.service";
 import { UsersController } from "./users.controller";
 import { MongooseModule } from "@nestjs/mongoose";
 import { UserRepository } from "./users.repository";
+import { StokvelModule } from "../stokvel/stokvel.module";
 
 @Module({
-  imports: [DatabaseModule, MongooseModule.forFeature([{ name: User.name, schema: UserSchema }])],
+  imports: [DatabaseModule, MongooseModule.forFeature([{ name: User.name, schema: UserSchema }]), StokvelModule],
   controllers: [UsersController],
   providers: [UsersService, UserRepository],
   exports: [UsersService, UserRepository]

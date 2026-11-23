@@ -23,6 +23,9 @@ export class CredScoreResponseDto {
   @ApiProperty({ example: 1 })
   missedPayments: number;
 
+  @ApiProperty({ example: 0, description: "Number of payment proofs rejected by administrators" })
+  rejectedPayments: number;
+
   // ⚖️ Claims
   @ApiProperty({ example: 0 })
   activeClaims: number;

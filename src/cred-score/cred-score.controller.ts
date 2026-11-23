@@ -6,11 +6,28 @@ import { RolesGuard } from "../../libs/common/src/jwt-auth/guards/roles.guard";
 import { JwtAuthGuard } from "../../libs/common/src/jwt-auth/guards/jwt-auth.guard";
 import { SystemRole } from "./../../libs/common/src/enums/system-role.enum";
 import { CredScoreResponseDto } from "./dto/cred-score.response.dto";
+import { CurrentUser } from "../../libs/common/src/auth/decorators/current-user.decorator";
+import { AuthenticatedUser } from "../../libs/common/src/interfaces/authenticated-user.interface";
 
 @ApiTags("Credit Score")
 @Controller("cred-score")
 export class CredScoreController {
   constructor(private readonly credScoreService: CredScoreService) {}
+
+  @UseGuards(JwtAuthGuard)
+  @Get("me")
+  @ApiOperation({
+    summary: "Get the current user's CredScore",
+    description: "Fetches or initializes the authenticated user's CredScore."
+  })
+  @ApiResponse({
+    status: 200,
+    description: "CredScore retrieved successfully",
+    type: CredScoreResponseDto
+  })
+  getMyScore(@CurrentUser() user: AuthenticatedUser) {
+    return this.credScoreService.getOrCreate(user._id);
+  }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(SystemRole.USER)

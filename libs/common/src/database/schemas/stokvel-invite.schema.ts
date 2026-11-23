@@ -4,6 +4,7 @@ import { HydratedDocument } from "mongoose";
 import { Stokvel } from "./stokvel.schema";
 import { User } from "./user.schema";
 import { StokvelInviteStatus } from "./../../enums/stokvel-invite.enum";
+import { MemberRole } from "./../../enums/member-role.enum";
 
 const stringUtils = new StringManipulation();
 
@@ -48,6 +49,16 @@ export class StokvelInvite {
 
   @Prop({ type: String, ref: User.name })
   invitedBy: string;
+
+  @Prop({
+    type: String,
+    enum: Object.values(MemberRole),
+    default: MemberRole.MEMBER
+  })
+  role: MemberRole;
+
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 export const StokvelInviteSchema = SchemaFactory.createForClass(StokvelInvite);

@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, NotFoundException, ForbiddenException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, ForbiddenException } from "@nestjs/common";
 import { MemberRole } from "./../../libs/common/src/enums/member-role.enum";
 import { StokvelInviteStatus } from "./../../libs/common/src/enums/stokvel-invite.enum";
 import { StokvelRepository } from "./stokvel.repository";
@@ -11,6 +11,7 @@ import { StokvelPolicy, StokvelPolicyDocument } from "./../../libs/common/src/da
 import { StokvelMembership, StokvelMembershipDocument } from "./../../libs/common/src/database/schemas/stokvel-membership.schema";
 import { MonthlyContribution, MonthlyContributionDocument } from "./../../libs/common/src/database/schemas/monthly-contribution.schema";
 import { StokvelInvite, StokvelInviteDocument } from "./../../libs/common/src/database/schemas/stokvel-invite.schema";
+import { Stokvel, StokvelDocument } from "./../../libs/common/src/database/schemas/stokvel.schema";
 import { User, UserDocument } from "./../../libs/common/src/database/schemas/user.schema";
 import { InjectModel } from "@nestjs/mongoose";
 import { Model, PipelineStage } from "mongoose";
@@ -49,7 +50,10 @@ export class StokvelService {
     private readonly stokvelInviteModel: Model<StokvelInviteDocument>,
 
     @InjectModel(User.name)
-    private readonly userModel: Model<UserDocument>
+    private readonly userModel: Model<UserDocument>,
+
+    @InjectModel(Stokvel.name)
+    private readonly stokvelModel: Model<StokvelDocument>
   ) {}
 
   async create(createDto: StokvelDto, userId: string) {
@@ -174,44 +178,6 @@ export class StokvelService {
       data
     };
   }
-
-  // async findAll(page: number, size: number, searchText: string, user: AuthenticatedUser) {
-  //   const filter = {};
-
-  //   if (searchText) {
-  //     filter["$or"] = [{ name: { $regex: searchText, $options: "i" } }, { description: { $regex: searchText, $options: "i" } }];
-  //   }
-
-  //   if (user.role === SystemRole.ADMIN) {
-  //     return this.stokvelRepository.findAndPaginate(filter, {
-  //       page,
-  //       limit: size
-  //     });
-  //   }
-
-  //   const memberships = await this.stokvelMembershipService.findByUserId(user._id);
-  //   const stokvelIds = memberships.map(m => m.stokvelId);
-
-  //   if (!stokvelIds.length) {
-  //     return {
-  //       data: [],
-  //       meta: {
-  //         total: 0,
-  //         page,
-  //         size,
-  //         totalPages: 0
-  //       }
-  //     };
-  //   }
-
-  //   // 3. Apply filter
-  //   filter["_id"] = { $in: stokvelIds };
-
-  //   return this.stokvelRepository.findAndPaginate(filter, {
-  //     page,
-  //     limit: size
-  //   });
-  // }
 
   async getStokvelMembers(page: number, size: number, searchText: string, stokvelId: string) {
     if (!stokvelId) throw new NotFoundException("Stokvel ID is required");
@@ -442,13 +408,57 @@ export class StokvelService {
     if (!stokvel) throw new NotFoundException("Stokvel not found");
 
     const email = dto.email.toLowerCase().trim();
+    const role = dto.role ?? MemberRole.MEMBER;
+
+    if (role === MemberRole.ADMINISTRATOR) {
+      if (!invitedBy) {
+        throw new ForbiddenException("Only an active stokvel administrator can invite another administrator");
+      }
+      const inviterMembership = await this.stokvelMembershipsModel.findOne({
+        stokvelId,
+        userId: invitedBy,
+        isActive: true
+      });
+      if (!inviterMembership || inviterMembership.role !== MemberRole.ADMINISTRATOR) {
+        throw new ForbiddenException("Only an active stokvel administrator can invite another administrator");
+      }
+
+      const pendingAdminInvites = await this.stokvelInviteModel.countDocuments({
+        stokvelId,
+        role: MemberRole.ADMINISTRATOR,
+        inviteStatus: StokvelInviteStatus.PENDING
+      });
+      if ((stokvel.adminIds?.length ?? 0) + pendingAdminInvites >= 3) {
+        throw new ConflictException("The stokvel has reached its administrator limit");
+      }
+    }
 
     const pending = await this.stokvelInviteModel.findOne({
       stokvelId,
       email,
-      inviteAccepted: false
+      inviteStatus: StokvelInviteStatus.PENDING
     });
     if (pending) {
+      if (role === MemberRole.ADMINISTRATOR && pending.role !== MemberRole.ADMINISTRATOR) {
+        pending.role = role;
+        pending.invitedBy = invitedBy;
+        await pending.save();
+
+        const { frontendBaseUrl } = this.configService.get<ConfigProps["systemLinks"]>("systemLinks");
+        const inviteLink = `${frontendBaseUrl}/join/${pending.inviteCode}`;
+        await this.communicationService.sendEmail({
+          to: email,
+          subject: `You've been invited to join ${stokvel.name}`,
+          html: sendStokvelInviteTemplate({
+            firstName: pending.firstName,
+            stokvelName: stokvel.name,
+            inviteCode: pending.inviteCode,
+            inviteLink,
+            isAdministrator: true
+          })
+        });
+        return pending;
+      }
       throw new BadRequestException("An invite is already pending for this email address");
     }
 
@@ -460,7 +470,8 @@ export class StokvelService {
       email,
       stokvelId,
       invitedBy,
-      inviteCode
+      inviteCode,
+      role
     });
 
     const { frontendBaseUrl } = this.configService.get<ConfigProps["systemLinks"]>("systemLinks");
@@ -474,7 +485,8 @@ export class StokvelService {
         firstName: dto.firstName,
         stokvelName: stokvel.name,
         inviteCode,
-        inviteLink
+        inviteLink,
+        isAdministrator: role === MemberRole.ADMINISTRATOR
       })
     });
 
@@ -500,6 +512,7 @@ export class StokvelService {
       email: invite.email,
       cellNumber: invite.cellNumber,
       inviteStatus: invite.inviteStatus,
+      role: invite.role ?? MemberRole.MEMBER,
       hasAccount: Boolean(existingUser),
       stokvel: {
         _id: stokvel._id,
@@ -521,37 +534,233 @@ export class StokvelService {
     };
   }
 
+  async getInvitesForUser(userId: string) {
+    const user = await this.userModel.findById(userId).select("profile.email").lean().exec();
+    const email = user?.profile?.email?.toLowerCase().trim();
+    if (!email) throw new NotFoundException("User email not found");
+
+    const invites = await this.stokvelInviteModel
+      .find({ $or: [{ email }, { userId }] })
+      .sort({ createdAt: -1 })
+      .lean()
+      .exec();
+    if (invites.length === 0) return { data: [], meta: { total: 0 } };
+
+    const stokvelIds = [...new Set(invites.map(invite => invite.stokvelId))];
+    const inviterIds = [...new Set(invites.map(invite => invite.invitedBy).filter(Boolean))];
+    const [stokvels, inviters, policies] = await Promise.all([
+      this.stokvelModel
+        .find({ _id: { $in: stokvelIds } })
+        .select("_id name description type monthlyContribution")
+        .lean()
+        .exec(),
+      this.userModel
+        .find({ _id: { $in: inviterIds } })
+        .select("_id profile.firstName profile.lastName")
+        .lean()
+        .exec(),
+      this.stokvelPolicyModel
+        .find({ stokvelId: { $in: stokvelIds }, isActive: true })
+        .sort({ version: -1 })
+        .select("stokvelId version purpose membershipRules contributionRules payoutRules")
+        .lean()
+        .exec()
+    ]);
+
+    const stokvelById = new Map(stokvels.map(stokvel => [stokvel._id, stokvel]));
+    const inviterById = new Map(inviters.map(inviter => [inviter._id, inviter]));
+    const policyByStokvelId = new Map<string, (typeof policies)[number]>();
+    for (const policy of policies) {
+      if (!policyByStokvelId.has(policy.stokvelId)) {
+        policyByStokvelId.set(policy.stokvelId, policy);
+      }
+    }
+
+    return {
+      data: invites.map(invite => {
+        const stokvel = stokvelById.get(invite.stokvelId);
+        const inviter = invite.invitedBy ? inviterById.get(invite.invitedBy) : undefined;
+        const policy = policyByStokvelId.get(invite.stokvelId);
+        return {
+          _id: invite._id,
+          inviteCode: invite.inviteCode,
+          status: invite.inviteStatus,
+          invitedAt: invite.createdAt,
+          invitee: {
+            firstName: invite.firstName,
+            lastName: invite.lastName,
+            email: invite.email
+          },
+          stokvel: stokvel
+            ? {
+                _id: stokvel._id,
+                name: stokvel.name,
+                description: stokvel.description,
+                type: stokvel.type,
+                monthlyContribution: stokvel.monthlyContribution
+              }
+            : null,
+          invitedBy: inviter
+            ? {
+                firstName: inviter.profile.firstName,
+                lastName: inviter.profile.lastName
+              }
+            : undefined,
+          constitution: policy
+            ? {
+                version: policy.version,
+                purpose: policy.purpose,
+                membershipRules: policy.membershipRules,
+                contributionRules: policy.contributionRules,
+                payoutRules: policy.payoutRules
+              }
+            : null
+        };
+      }),
+      meta: { total: invites.length }
+    };
+  }
+
   async updateInvite(
     code: string,
     userId: string,
-    newInviteStatus: StokvelInviteStatus
+    newInviteStatus: StokvelInviteStatus.ACCEPTED | StokvelInviteStatus.DECLINED
   ): Promise<{ success: boolean; inviteStatus: string }> {
+    if (newInviteStatus !== StokvelInviteStatus.ACCEPTED && newInviteStatus !== StokvelInviteStatus.DECLINED) {
+      throw new BadRequestException("Invite status must be accepted or declined");
+    }
+
     const invite = await this.stokvelInviteModel.findOne({
       inviteCode: code.toUpperCase()
     });
     if (!invite) throw new NotFoundException("Invite not found");
+
+    const user = await this.userModel.findById(userId);
+    if (!user) throw new NotFoundException("User not found");
+    if (user.profile?.email?.toLowerCase() !== invite.email?.toLowerCase()) {
+      throw new ForbiddenException("This invite is linked to a different email address");
+    }
+
     if (invite.inviteStatus === StokvelInviteStatus.DECLINED) throw new BadRequestException("This invite was declined");
     if (invite.inviteStatus === StokvelInviteStatus.ACCEPTED) throw new BadRequestException("This invite has already been accepted");
 
-    invite.inviteStatus = newInviteStatus;
-    await invite.save();
+    if (newInviteStatus === StokvelInviteStatus.DECLINED) {
+      invite.userId = userId;
+      invite.inviteStatus = newInviteStatus;
+      await invite.save();
+      return { success: true, inviteStatus: newInviteStatus };
+    }
 
-    if (newInviteStatus === StokvelInviteStatus.ACCEPTED) {
-      const user = await this.userModel.findById(userId);
-      if (!user) throw new NotFoundException("User not found");
-      if (user.profile?.email?.toLowerCase() !== invite.email?.toLowerCase())
-        throw new ForbiddenException("This invite is linked to a different email address");
+    const role = invite.role ?? MemberRole.MEMBER;
+    const stokvel = await this.stokvelRepository.findById(invite.stokvelId);
+    if (!stokvel) throw new NotFoundException("Stokvel not found");
+
+    const previousMembership = await this.stokvelMembershipsModel.findOne({ stokvelId: invite.stokvelId, userId }).lean();
+    let addedAdminId = false;
+    if (role === MemberRole.ADMINISTRATOR) {
+      addedAdminId = await this.addStokvelAdminId(invite.stokvelId, userId);
+    }
+
+    try {
+      await this.stokvelMembershipsModel.findOneAndUpdate(
+        { stokvelId: invite.stokvelId, userId },
+        {
+          $set: { role, isActive: true },
+          $setOnInsert: { joinedAt: new Date() }
+        },
+        { upsert: true, new: true, setDefaultsOnInsert: true }
+      );
 
       invite.userId = userId;
-      // TODO: also add the user to the stokvel's members collection here
-      await this.stokvelRepository.findByIdAndUpdate(invite.stokvelId, { $push: { members: userId } });
-      await this.stokvelMembershipService.create({
-        userId,
-        stokvelId: invite.stokvelId,
-        role: MemberRole.MEMBER
-      });
+      invite.inviteStatus = newInviteStatus;
+      await invite.save();
+    } catch (error) {
+      if (previousMembership) {
+        await this.stokvelMembershipsModel.updateOne(
+          { stokvelId: invite.stokvelId, userId },
+          {
+            $set: {
+              role: previousMembership.role,
+              isActive: previousMembership.isActive,
+              joinedAt: previousMembership.joinedAt
+            }
+          }
+        );
+      } else {
+        await this.stokvelMembershipsModel.deleteOne({ stokvelId: invite.stokvelId, userId });
+      }
+      if (addedAdminId) {
+        await this.stokvelModel.updateOne({ _id: invite.stokvelId }, { $pull: { adminIds: userId } });
+      }
+      throw error;
     }
+
     return { success: true, inviteStatus: newInviteStatus };
+  }
+
+  async makeUserAdmin(stokvelId: string, targetUserId: string, requesterId: string) {
+    const stokvel = await this.stokvelRepository.findById(stokvelId);
+    if (!stokvel) throw new NotFoundException("Stokvel not found");
+
+    const requesterMembership = await this.stokvelMembershipsModel.findOne({
+      stokvelId,
+      userId: requesterId,
+      isActive: true
+    });
+    if (!requesterMembership || requesterMembership.role !== MemberRole.ADMINISTRATOR) {
+      throw new ForbiddenException("Only an active stokvel administrator can promote members");
+    }
+
+    const targetMembership = await this.stokvelMembershipsModel.findOne({
+      stokvelId,
+      userId: targetUserId,
+      isActive: true
+    });
+    if (!targetMembership) throw new NotFoundException("Active stokvel member not found");
+
+    const alreadyInAdminList = stokvel.adminIds?.includes(targetUserId) ?? false;
+    const pendingAdminInvites = await this.stokvelInviteModel.countDocuments({
+      stokvelId,
+      role: MemberRole.ADMINISTRATOR,
+      inviteStatus: StokvelInviteStatus.PENDING
+    });
+    if (!alreadyInAdminList && (stokvel.adminIds?.length ?? 0) + pendingAdminInvites >= 3) {
+      throw new ConflictException("The stokvel has reached its administrator limit");
+    }
+
+    const addedAdminId = await this.addStokvelAdminId(stokvelId, targetUserId);
+    try {
+      const membershipUpdate = await this.stokvelMembershipsModel.updateOne(
+        { stokvelId, userId: targetUserId, isActive: true },
+        { $set: { role: MemberRole.ADMINISTRATOR } }
+      );
+      if (!membershipUpdate.matchedCount) throw new NotFoundException("Active stokvel member not found");
+    } catch (error) {
+      if (addedAdminId) {
+        await this.stokvelModel.updateOne({ _id: stokvelId }, { $pull: { adminIds: targetUserId } });
+      }
+      throw error;
+    }
+
+    return { success: true, stokvelId, userId: targetUserId, role: MemberRole.ADMINISTRATOR };
+  }
+
+  private async addStokvelAdminId(stokvelId: string, userId: string): Promise<boolean> {
+    const result = await this.stokvelModel.updateOne(
+      {
+        _id: stokvelId,
+        adminIds: { $ne: userId },
+        $expr: { $lt: [{ $size: { $ifNull: ["$adminIds", []] } }, 3] }
+      },
+      { $addToSet: { adminIds: userId } },
+      { runValidators: true }
+    );
+    if (result.modifiedCount > 0) return true;
+
+    const stokvel = await this.stokvelModel.findById(stokvelId).select("adminIds").lean();
+    if (!stokvel) throw new NotFoundException("Stokvel not found");
+    if (stokvel.adminIds?.includes(userId)) return false;
+    throw new ConflictException("The stokvel has reached its administrator limit");
   }
 
   private addSection(doc: PDFKit.PDFDocument, title: string, body: string) {

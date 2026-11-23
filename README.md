@@ -57,6 +57,24 @@ $ npm run test:e2e
 $ npm run test:cov
 ```
 
+## Payments
+
+The authenticated monthly-contribution endpoints are:
+
+- `GET /monthly-contribution/me` returns the current user's contribution activity and payment-proof status.
+- `GET /monthly-contribution/stokvel/:stokvelId` returns a stokvel's payments to its active members and indicates whether the caller can review them.
+- `POST /monthly-contribution` accepts `multipart/form-data` fields `stokvelId`, `month` (`YYYY-MM`), `amount`, and `proof` (PDF, max 10 MB). The contribution amount must match the stokvel's monthly contribution. The contribution and pending proof are created together; users must be active members of the selected stokvel.
+- `PATCH /monthly-contribution/:contributionId/review` accepts `decision: "approve" | "reject"` and an optional approval note. Rejections require a reason. Only an active stokvel administrator other than the payment owner may review a pending proof.
+- `GET /cred-score/me` returns or initializes the authenticated user's trust score. Approved proofs count as on-time (+2) when uploaded by the end of their contribution month in South Africa, or late (-2) when uploaded after month-end. Rejections increment `rejectedPayments` without changing the score; missed payments remain an explicit/manual score event (-12).
+
+Configure `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` for proof uploads.
+
+## Stokvel administrators
+
+- `PUT /stokvels/:stokvelId/make-user-admin` accepts `{ "userId": "..." }` and promotes an active member. The caller must be an active administrator of that stokvel.
+- `POST /stokvels/:stokvelId/invites` accepts an optional `role`. Set it to `"administrator"` to grant administrator status when the invitee accepts. Only an active stokvel administrator can create administrator invites; this supports invitees who do not yet have a platform account or stokvel membership.
+- `GET /users/me/invites` returns invitations associated with the authenticated user's email/account, including accepted and declined history. `PUT /stokvels/:code/update-invite` accepts only `"accepted"` or `"declined"` from the matching invitee; either final status cannot be changed.
+
 ## Deployment
 
 When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.

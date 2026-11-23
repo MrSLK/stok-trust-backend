@@ -14,4 +14,8 @@ export class CredScoreRepository extends AbstractRepository<CredScoreDocument> {
   ) {
     super(credScoreModel);
   }
+
+  async createDocument(document: Partial<CredScoreDocument>): Promise<CredScoreDocument> {
+    return new this.model(document).save();
+  }
 }
