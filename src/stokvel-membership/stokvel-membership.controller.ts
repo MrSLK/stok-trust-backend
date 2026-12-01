@@ -1,5 +1,7 @@
 import { Controller, Post, Get, Body, Param, Query, UseGuards } from "@nestjs/common";
 import { ApiTags, ApiOperation, ApiResponse, ApiBody, ApiParam, ApiQuery } from "@nestjs/swagger";
+import { CurrentUser } from "./../../libs/common/src/auth/decorators/current-user.decorator";
+import { AuthenticatedUser } from "./../../libs/common/src/interfaces/authenticated-user.interface";
 import { MemberRole } from "./../../libs/common/src/enums/member-role.enum";
 import { Roles } from "./../../libs/common/src/decorators/users.decorator";
 import { RolesGuard } from "../../libs/common/src/jwt-auth/guards/roles.guard";
@@ -14,6 +16,14 @@ import { FindMembershipsDto } from "./dto/find-memberships.dto";
 @Controller("stokvel-membership")
 export class StokvelMembershipController {
   constructor(private readonly service: StokvelMembershipService) {}
+
+  @UseGuards(JwtAuthGuard)
+  @Get("me/count")
+  @ApiOperation({ summary: "Count the authenticated user's active stokvel memberships" })
+  @ApiResponse({ status: 200, schema: { example: { count: 2 } } })
+  async countMyActiveMemberships(@CurrentUser() user: AuthenticatedUser): Promise<{ count: number }> {
+    return { count: await this.service.countActiveForUser(user._id) };
+  }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(MemberRole.ADMINISTRATOR)

@@ -22,7 +22,6 @@ import {
   ValidationPipe
 } from "@nestjs/common";
 import { ApiTags, ApiOperation, ApiResponse, ApiQuery, ApiParam, ApiProduces, ApiBody } from "@nestjs/swagger";
-import { MemberRole } from "../../libs/common/src/enums/member-role.enum";
 import { StokvelService } from "./stokvel.service";
 import { StokvelDto } from "./dto/stokvel.dto";
 import { Roles } from "./../../libs/common/src/decorators/users.decorator";
@@ -31,6 +30,7 @@ import { DownloadConstitutionDto } from "./dto/download-constitution.dto";
 import { CreateStokvelInviteDto } from "./dto/create-stokvel-invite.dto";
 import { UpdateStokvelInviteDto } from "./dto/update-stokvel-invite";
 import { MakeStokvelAdminDto } from "./dto/make-stokvel-admin.dto";
+import { SubmitStokvelBankingDetailsDto } from "./dto/submit-stokvel-banking-details.dto";
 
 @ApiTags("Stokvels")
 @Controller("stokvels")
@@ -145,6 +145,33 @@ export class StokvelController {
     return this.stokvelService.findOne(id);
   }
 
+  @UseGuards(JwtAuthGuard)
+  @Get(":stokvelId/banking")
+  @ApiOperation({ summary: "Get approved banking details and admin-only pending proposals" })
+  async getBankingDetails(@Param("stokvelId") stokvelId: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.stokvelService.getBankingDetails(stokvelId, user._id);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
+  @Post(":stokvelId/banking")
+  @ApiOperation({ summary: "Submit banking details for approval by two other active stokvel administrators" })
+  @ApiBody({ type: SubmitStokvelBankingDetailsDto })
+  async submitBankingDetails(
+    @Param("stokvelId") stokvelId: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: SubmitStokvelBankingDetailsDto
+  ) {
+    return this.stokvelService.submitBankingDetails(stokvelId, user._id, dto);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post(":stokvelId/banking/approve")
+  @ApiOperation({ summary: "Approve a pending banking details proposal" })
+  async approveBankingDetails(@Param("stokvelId") stokvelId: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.stokvelService.approveBankingDetails(stokvelId, user._id);
+  }
+
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(SystemRole.USER, SystemRole.ADMIN)
   @Get(":stokvelId/generate-constitution-pdf")
@@ -215,12 +242,11 @@ export class StokvelController {
     description: "The authenticated user's email must match the invite. Accepted and declined invites are final."
   })
   updateInvite(@Param("code") code: string, @CurrentUser() user: AuthenticatedUser, @Body() body: UpdateStokvelInviteDto) {
-    return this.stokvelService.updateInvite(code, user._id, body.newInviteStatus);
+    return this.stokvelService.updateInvite(code, user._id, body);
   }
 
   @Post("/create-constitution")
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(MemberRole.ADMINISTRATOR)
+  @UseGuards(JwtAuthGuard)
   @ApiOperation({
     summary: "Create stokvel policy",
     description:

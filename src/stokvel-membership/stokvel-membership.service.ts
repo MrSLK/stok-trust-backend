@@ -23,6 +23,11 @@ export class StokvelMembershipService {
     });
   }
 
+  async countActiveForUser(userId: string): Promise<number> {
+    const memberships = await this.findByUserId(userId);
+    return new Set(memberships.map(membership => membership.stokvelId)).size;
+  }
+
   async findAll(values: { page: number; size: number; searchText?: string; filter: Record<any, any> }) {
     const { page, size, searchText } = values;
     let { filter = {} } = values; // default for non-system-admins should have a stokvel ID inside
