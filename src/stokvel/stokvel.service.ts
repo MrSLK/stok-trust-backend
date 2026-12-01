@@ -18,8 +18,11 @@ import { Model, PipelineStage } from "mongoose";
 import { Response } from "express";
 import { randomBytes } from "crypto";
 import { CreateStokvelInviteDto } from "./dto/create-stokvel-invite.dto";
+import { UpdateStokvelInviteDto } from "./dto/update-stokvel-invite";
+import { STOKVEL_BANK_BRANCH_CODES, SubmitStokvelBankingDetailsDto } from "./dto/submit-stokvel-banking-details.dto";
 import { CommunicationService } from "./../../libs/common/src/utils/send-communication";
 import { sendStokvelInviteTemplate } from "./templates/send-stokvel-invite";
+import { sendBankingDetailsApprovalTemplate } from "./templates/send-banking-details-approval";
 import { ConfigService } from "@nestjs/config";
 import { ConfigProps } from "../../libs/common/src/config/config.interface";
 import PDFDocument from "pdfkit";
@@ -60,9 +63,15 @@ export class StokvelService {
     // 1. Create stokvel
 
     const stokvel = await this.stokvelRepository.create({
-      ...createDto,
+      name: createDto.name,
+      type: createDto.type,
+      description: createDto.description,
+      location: createDto.location,
+      monthlyContribution: createDto.monthlyContribution,
+      nasasaRegistrationNumber: createDto.nasasaRegistrationNumber,
       adminIds: [userId],
-      createdBy: userId
+      createdBy: userId,
+      isComplete: false
     });
 
     // 2. Create membership (creator = admin)
@@ -136,25 +145,30 @@ export class StokvelService {
     // Get only the stokvel IDs on the current page
     const stokvelIds = stokvels.map(stokvel => stokvel._id);
 
-    // Get active member counts for all stokvels
-    // on this page in ONE query.
-    const memberCounts = await this.stokvelMembershipsModel.aggregate([
-      {
-        $match: {
-          stokvelId: {
-            $in: stokvelIds
-          },
-          isActive: true
-        }
-      },
-      {
-        $group: {
-          _id: "$stokvelId",
-          count: {
-            $sum: 1
+    const [memberCounts, activePolicies] = await Promise.all([
+      this.stokvelMembershipsModel.aggregate([
+        {
+          $match: {
+            stokvelId: {
+              $in: stokvelIds
+            },
+            isActive: true
+          }
+        },
+        {
+          $group: {
+            _id: "$stokvelId",
+            count: {
+              $sum: 1
+            }
           }
         }
-      }
+      ]),
+      this.stokvelPolicyModel
+        .find({ stokvelId: { $in: stokvelIds }, isActive: true })
+        .select("stokvelId")
+        .lean()
+        .exec()
     ]);
 
     // Create a lookup map:
@@ -168,8 +182,10 @@ export class StokvelService {
     }
 
     // Add activeMembers to each stokvel
+    const completeStokvelIds = new Set(activePolicies.map(policy => policy.stokvelId));
     const data = stokvels.map(stokvel => ({
       ...stokvel,
+      isComplete: completeStokvelIds.has(stokvel._id),
       activeMembers: memberCountMap.get(stokvel._id) ?? 0
     }));
 
@@ -235,14 +251,223 @@ export class StokvelService {
     const members = await this.stokvelMembershipsModel.countDocuments({ stokvelId: id }).exec();
     const totalContributions = await this.monthlyContributionModel.countDocuments({ stokvelId: id }).exec();
     const totalPolicies = await this.stokvelPolicyModel.countDocuments({ stokvelId: id }).exec();
+    const activePolicy = await this.stokvelPolicyModel.findOne({ stokvelId: id, isActive: true }).lean().exec();
     // total payouts made
     // trust score
-    return { stokvel, members, totalContributions, totalPolicies };
+    return {
+      stokvel: { ...stokvel.toObject(), isComplete: Boolean(activePolicy) },
+      members,
+      totalContributions,
+      totalPolicies
+    };
+  }
+
+  async getBankingDetails(stokvelId: string, userId: string) {
+    const membership = await this.stokvelMembershipsModel.findOne({
+      stokvelId,
+      userId,
+      isActive: true
+    });
+    if (!membership) throw new ForbiddenException("Only active stokvel members can view banking details");
+
+    const isAdmin = membership.role === MemberRole.ADMINISTRATOR;
+    const bankingFields = isAdmin ? "+bankingDetails +pendingBankingDetails" : "+bankingDetails";
+    const stokvel = await this.stokvelModel.findById(stokvelId).select(bankingFields).exec();
+    if (!stokvel) throw new NotFoundException("Stokvel not found");
+
+    const pending = isAdmin ? stokvel.pendingBankingDetails : null;
+    const activeOtherAdminCount = isAdmin
+      ? await this.stokvelMembershipsModel.countDocuments({
+          stokvelId,
+          role: MemberRole.ADMINISTRATOR,
+          isActive: true,
+          userId: { $in: stokvel.adminIds, $ne: userId }
+        })
+      : 0;
+    const pendingProposer = pending
+      ? await this.userModel.findById(pending.proposedBy).select("profile.firstName profile.lastName").lean().exec()
+      : null;
+    return {
+      bankingDetails: stokvel.bankingDetails ?? null,
+      isAdmin,
+      activeOtherAdminCount,
+      pendingBankingDetails: pending
+        ? {
+            status: pending.status,
+            details: pending.details,
+            proposedBy: pending.proposedBy,
+            proposedByName: pendingProposer
+              ? `${pendingProposer.profile.firstName} ${pendingProposer.profile.lastName}`.trim()
+              : "Stokvel administrator",
+            proposedAt: pending.proposedAt,
+            approvalsReceived: pending.approvals.length,
+            approvalsRequired: 2,
+            approvedByMe: pending.approvals.includes(userId),
+            canApprove: pending.proposedBy !== userId && !pending.approvals.includes(userId)
+          }
+        : null
+    };
+  }
+
+  async submitBankingDetails(stokvelId: string, userId: string, dto: SubmitStokvelBankingDetailsDto) {
+    const stokvel = await this.stokvelModel.findById(stokvelId).select("+pendingBankingDetails").exec();
+    if (!stokvel) throw new NotFoundException("Stokvel not found");
+
+    const membership = await this.stokvelMembershipsModel.findOne({
+      stokvelId,
+      userId,
+      isActive: true
+    });
+    if (!membership || membership.role !== MemberRole.ADMINISTRATOR) {
+      throw new ForbiddenException("Only an active stokvel administrator can submit banking details");
+    }
+    const branchCode = STOKVEL_BANK_BRANCH_CODES[dto.bankName];
+    if (!branchCode) throw new BadRequestException("Select a supported bank");
+
+    const activeAdminMemberships = await this.stokvelMembershipsModel
+      .find({
+        stokvelId,
+        role: MemberRole.ADMINISTRATOR,
+        isActive: true
+      })
+      .select("userId")
+      .lean()
+      .exec();
+    const recipientIds = activeAdminMemberships
+      .map(admin => admin.userId)
+      .filter(adminId => adminId !== userId && stokvel.adminIds.includes(adminId));
+    const [proposer, recipients] = await Promise.all([
+      this.userModel.findById(userId).select("profile.firstName profile.lastName").lean().exec(),
+      this.userModel
+        .find({ _id: { $in: recipientIds } })
+        .select("profile.firstName profile.lastName profile.email")
+        .lean()
+        .exec()
+    ]);
+    if (!proposer) throw new NotFoundException("Administrator account not found");
+    if (recipients.length !== recipientIds.length || recipients.some(admin => !admin.profile?.email)) {
+      throw new ConflictException("All administrators must have an email address to receive approval notifications");
+    }
+
+    const proposalId = randomBytes(12).toString("hex");
+    const pendingProposalFilter = stokvel.pendingBankingDetails
+      ? { "pendingBankingDetails.proposalId": stokvel.pendingBankingDetails.proposalId }
+      : {
+          $or: [{ pendingBankingDetails: null }, { pendingBankingDetails: { $exists: false } }]
+        };
+    const updateResult = await this.stokvelModel.updateOne(
+      {
+        _id: stokvelId,
+        ...pendingProposalFilter
+      },
+      {
+        $set: {
+          pendingBankingDetails: {
+            proposalId,
+            status: "pending",
+            details: {
+              bankName: dto.bankName.trim(),
+              accountHolderName: stokvel.name,
+              accountNumber: dto.accountNumber.trim(),
+              branchCode,
+              accountType: dto.accountType.trim()
+            },
+            proposedBy: userId,
+            proposedAt: new Date(),
+            approvals: []
+          }
+        }
+      }
+    );
+    if (!updateResult.modifiedCount) {
+      throw new ConflictException("A banking details proposal is already awaiting approval");
+    }
+
+    const proposedBy = `${proposer.profile.firstName} ${proposer.profile.lastName}`.trim();
+    const frontendBaseUrl = this.configService.get<string>("systemLinks.frontendBaseUrl") ?? "";
+    if (recipients.length) {
+      await Promise.all(
+        recipients.map(admin =>
+          this.communicationService.sendEmail({
+            to: admin.profile.email,
+            subject: `Banking details approval required for ${stokvel.name}`,
+            html: sendBankingDetailsApprovalTemplate({
+              recipientName: admin.profile.firstName,
+              stokvelName: stokvel.name,
+              proposedBy,
+              reviewLink: `${frontendBaseUrl}/dashboard/stokvel/${encodeURIComponent(stokvelId)}`
+            })
+          })
+        )
+      );
+    }
+
+    return this.getBankingDetails(stokvelId, userId);
+  }
+
+  async approveBankingDetails(stokvelId: string, userId: string) {
+    const membership = await this.stokvelMembershipsModel.findOne({
+      stokvelId,
+      userId,
+      isActive: true
+    });
+    if (!membership || membership.role !== MemberRole.ADMINISTRATOR) {
+      throw new ForbiddenException("Only an active stokvel administrator can approve banking details");
+    }
+
+    const stokvel = await this.stokvelModel.findById(stokvelId).select("+pendingBankingDetails").exec();
+    if (!stokvel) throw new NotFoundException("Stokvel not found");
+    const pending = stokvel.pendingBankingDetails;
+    if (!pending) throw new ConflictException("There is no banking details proposal awaiting approval");
+    if (pending.proposedBy === userId) {
+      throw new ForbiddenException("Administrators cannot approve their own banking details proposal");
+    }
+    if (pending.approvals.includes(userId)) {
+      throw new ConflictException("You have already approved this banking details proposal");
+    }
+
+    const approval = await this.stokvelModel.updateOne(
+      {
+        _id: stokvelId,
+        "pendingBankingDetails.proposalId": pending.proposalId,
+        "pendingBankingDetails.proposedBy": { $ne: userId },
+        "pendingBankingDetails.approvals": { $ne: userId }
+      },
+      { $addToSet: { "pendingBankingDetails.approvals": userId } }
+    );
+    if (!approval.modifiedCount) {
+      throw new ConflictException("This proposal changed or you have already approved it");
+    }
+
+    const updatedStokvel = await this.stokvelModel.findById(stokvelId).select("+bankingDetails +pendingBankingDetails").exec();
+    const updatedPending = updatedStokvel?.pendingBankingDetails;
+    if (updatedPending && updatedPending.approvals.length >= 2) {
+      await this.stokvelModel.updateOne(
+        {
+          _id: stokvelId,
+          "pendingBankingDetails.proposalId": updatedPending.proposalId,
+          $expr: {
+            $gte: [{ $size: { $ifNull: ["$pendingBankingDetails.approvals", []] } }, 2]
+          }
+        },
+        {
+          $set: { bankingDetails: updatedPending.details },
+          $unset: { pendingBankingDetails: "" }
+        }
+      );
+    }
+
+    return this.getBankingDetails(stokvelId, userId);
   }
 
   async update(id: string, updateDto: Partial<StokvelDto>) {
     const stokvel = await this.findOne(id);
     if (!stokvel) throw new NotFoundException("Stokvel not found");
+    const allowedFields = new Set(["name", "type", "description", "location", "monthlyContribution", "nasasaRegistrationNumber"]);
+    const invalidFields = Object.keys(updateDto).filter(field => !allowedFields.has(field));
+    if (invalidFields.length) {
+      throw new BadRequestException(`Unsupported stokvel update field: ${invalidFields.join(", ")}`);
+    }
     return await this.stokvelRepository.findByIdAndUpdate(id, updateDto);
   }
 
@@ -253,6 +478,18 @@ export class StokvelService {
   }
 
   async createpolicy(userId: string, dto: CreateStokvelPolicyDto) {
+    const stokvel = await this.stokvelRepository.findById(dto.stokvelId);
+    if (!stokvel) throw new NotFoundException("Stokvel not found");
+
+    const membership = await this.stokvelMembershipsModel.findOne({
+      stokvelId: dto.stokvelId,
+      userId,
+      isActive: true
+    });
+    if (!membership || membership.role !== MemberRole.ADMINISTRATOR) {
+      throw new ForbiddenException("Only an active stokvel administrator can create its constitution");
+    }
+
     const existingPolicy = await this.stokvelPolicyModel.findOne({
       stokvelId: dto.stokvelId,
       isActive: true
@@ -279,6 +516,7 @@ export class StokvelService {
       isActive: true
     });
 
+    await this.stokvelModel.updateOne({ _id: dto.stokvelId }, { $set: { isComplete: true } });
     return createdPolicy;
   }
 
@@ -562,7 +800,9 @@ export class StokvelService {
       this.stokvelPolicyModel
         .find({ stokvelId: { $in: stokvelIds }, isActive: true })
         .sort({ version: -1 })
-        .select("stokvelId version purpose membershipRules contributionRules payoutRules")
+        .select(
+          "stokvelId version purpose membershipRules contributionRules payoutRules meetingRules disputeRules constitutionAmendmentRules"
+        )
         .lean()
         .exec()
     ]);
@@ -612,7 +852,10 @@ export class StokvelService {
                 purpose: policy.purpose,
                 membershipRules: policy.membershipRules,
                 contributionRules: policy.contributionRules,
-                payoutRules: policy.payoutRules
+                payoutRules: policy.payoutRules,
+                meetingRules: policy.meetingRules,
+                disputeRules: policy.disputeRules,
+                constitutionAmendmentRules: policy.constitutionAmendmentRules
               }
             : null
         };
@@ -621,11 +864,8 @@ export class StokvelService {
     };
   }
 
-  async updateInvite(
-    code: string,
-    userId: string,
-    newInviteStatus: StokvelInviteStatus.ACCEPTED | StokvelInviteStatus.DECLINED
-  ): Promise<{ success: boolean; inviteStatus: string }> {
+  async updateInvite(code: string, userId: string, dto: UpdateStokvelInviteDto): Promise<{ success: boolean; inviteStatus: string }> {
+    const { newInviteStatus, termsAccepted, constitutionVersion } = dto;
     if (newInviteStatus !== StokvelInviteStatus.ACCEPTED && newInviteStatus !== StokvelInviteStatus.DECLINED) {
       throw new BadRequestException("Invite status must be accepted or declined");
     }
@@ -645,10 +885,29 @@ export class StokvelService {
     if (invite.inviteStatus === StokvelInviteStatus.ACCEPTED) throw new BadRequestException("This invite has already been accepted");
 
     if (newInviteStatus === StokvelInviteStatus.DECLINED) {
-      invite.userId = userId;
-      invite.inviteStatus = newInviteStatus;
-      await invite.save();
+      const declinedInvite = await this.stokvelInviteModel.findOneAndUpdate(
+        { _id: invite._id, inviteStatus: StokvelInviteStatus.PENDING },
+        { $set: { userId, inviteStatus: newInviteStatus } },
+        { new: true }
+      );
+      if (!declinedInvite) throw new ConflictException("This invite has already been resolved");
       return { success: true, inviteStatus: newInviteStatus };
+    }
+
+    if (!termsAccepted) {
+      throw new BadRequestException("You must agree to the stokvel constitution before accepting this invite");
+    }
+
+    const policy = await this.stokvelPolicyModel
+      .findOne({ stokvelId: invite.stokvelId, isActive: true })
+      .sort({ version: -1 })
+      .lean()
+      .exec();
+    if (!policy) {
+      throw new ConflictException("This stokvel has no constitution yet. Contact a stokvel administrator.");
+    }
+    if (constitutionVersion !== policy.version) {
+      throw new ConflictException("The constitution has changed. Review the current constitution before accepting.");
     }
 
     const role = invite.role ?? MemberRole.MEMBER;
@@ -665,15 +924,23 @@ export class StokvelService {
       await this.stokvelMembershipsModel.findOneAndUpdate(
         { stokvelId: invite.stokvelId, userId },
         {
-          $set: { role, isActive: true },
-          $setOnInsert: { joinedAt: new Date() }
+          $setOnInsert: { joinedAt: new Date() },
+          $set: {
+            role,
+            isActive: true,
+            acceptedConstitutionVersion: policy.version,
+            constitutionAcceptedAt: new Date()
+          }
         },
         { upsert: true, new: true, setDefaultsOnInsert: true }
       );
 
-      invite.userId = userId;
-      invite.inviteStatus = newInviteStatus;
-      await invite.save();
+      const acceptedInvite = await this.stokvelInviteModel.findOneAndUpdate(
+        { _id: invite._id, inviteStatus: StokvelInviteStatus.PENDING },
+        { $set: { userId, inviteStatus: newInviteStatus } },
+        { new: true }
+      );
+      if (!acceptedInvite) throw new ConflictException("This invite has already been resolved");
     } catch (error) {
       if (previousMembership) {
         await this.stokvelMembershipsModel.updateOne(
@@ -682,7 +949,9 @@ export class StokvelService {
             $set: {
               role: previousMembership.role,
               isActive: previousMembership.isActive,
-              joinedAt: previousMembership.joinedAt
+              joinedAt: previousMembership.joinedAt,
+              acceptedConstitutionVersion: previousMembership.acceptedConstitutionVersion,
+              constitutionAcceptedAt: previousMembership.constitutionAcceptedAt
             }
           }
         );

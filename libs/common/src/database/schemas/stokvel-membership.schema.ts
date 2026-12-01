@@ -35,6 +35,12 @@ export class StokvelMembership {
   @Prop({ default: Date.now })
   joinedAt: Date;
 
+  @Prop({ type: Number, default: null })
+  acceptedConstitutionVersion?: number | null;
+
+  @Prop({ type: Date, default: null })
+  constitutionAcceptedAt?: Date | null;
+
   @Prop({ type: Date, default: new Date() })
   createdAt: Date;
 

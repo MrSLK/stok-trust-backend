@@ -71,9 +71,13 @@ Configure `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SEC
 
 ## Stokvel administrators
 
+- `GET /stokvel-membership/me/count` returns the authenticated user's number of distinct active stokvel memberships. Pending or declined invitations and inactive memberships are not counted.
 - `PUT /stokvels/:stokvelId/make-user-admin` accepts `{ "userId": "..." }` and promotes an active member. The caller must be an active administrator of that stokvel.
 - `POST /stokvels/:stokvelId/invites` accepts an optional `role`. Set it to `"administrator"` to grant administrator status when the invitee accepts. Only an active stokvel administrator can create administrator invites; this supports invitees who do not yet have a platform account or stokvel membership.
 - `GET /users/me/invites` returns invitations associated with the authenticated user's email/account, including accepted and declined history. `PUT /stokvels/:code/update-invite` accepts only `"accepted"` or `"declined"` from the matching invitee; either final status cannot be changed.
+- `GET /stokvels/:stokvelId/banking` returns approved banking details to active members. Only administrators receive any pending proposal.
+- `POST /stokvels/:stokvelId/banking` submits a supported bank, account number, and account type. The account holder is set to the stokvel name and the branch code is set from the selected bank. The submitting administrator cannot approve their own proposal; two other active administrators must approve it before members can see the details. Other administrators are notified by email, without account details included in the message.
+- `POST /stokvels/:stokvelId/banking/approve` records an approval from an active administrator other than the proposer.
 
 ## Deployment
 
