@@ -23,7 +23,7 @@ const readline = require("readline");
 // ── Locate .env ──────────────────────────────────────────────────────────────
 
 const envCandidates = [
-  path.join(__dirname, "..", "..", "screenings-app-backend", ".env"),
+  path.join(__dirname, "..", "..", "stok-trust-backend", ".env"),
   path.join(__dirname, "..", ".env"),
   path.join(process.cwd(), ".env"),
 ];
@@ -476,6 +476,10 @@ async function main() {
     console.log("Commit cancelled. Your staged changes have been preserved.");
     return;
   }
+
+  // Stage the latest changes only after the user approves the commit message.
+  console.log("\nStaging changes with git add ...");
+  git(["add", "."]);
 
   // Pass the message through stdin to avoid shell-escaping issues.
   git(["commit", "-F", "-"], { input: finalMessage });
