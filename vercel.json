@@ -5,7 +5,7 @@
       "src": "src/main.ts",
       "use": "@vercel/node",
       "config": {
-        "includeFiles": ["node_modules/swagger-ui-dist/**"]
+        "includeFiles": ["node_modules/swagger-ui-dist/**", "node_modules/pdfkit/js/standard-fonts/**"]
       }
     }
   ],
