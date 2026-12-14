@@ -50,6 +50,15 @@ export class StokvelInvite {
   @Prop({ type: String, ref: User.name })
   invitedBy: string;
 
+  @Prop({ type: String, ref: User.name })
+  approvedBy?: string;
+
+  @Prop({ type: Date })
+  approvedAt?: Date;
+
+  @Prop({ type: String, trim: true, maxlength: 500 })
+  rejectionReason?: string;
+
   @Prop({
     type: String,
     enum: Object.values(MemberRole),

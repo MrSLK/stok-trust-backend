@@ -38,6 +38,14 @@ export class UsersController {
     return this.stokvelService.getInvitesForUser(user._id);
   }
 
+  @Get("me/sent-invites")
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: "Get the current user's sent stokvel invites" })
+  @ApiResponse({ status: 200, description: "Invites sent by the authenticated user" })
+  getMySentInvites(@CurrentUser() user: AuthenticatedUser) {
+    return this.stokvelService.getSentInvitesForUser(user._id);
+  }
+
   @Get(":id")
   @ApiOperation({ summary: "Get a single user by ID or email" })
   @ApiParam({ name: "id", description: "The unique custom string ID or email of the user" })
