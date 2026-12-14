@@ -85,6 +85,7 @@ export class MonthlyContributionService {
                 status: proof.status,
                 fileUrl: proof.fileUrl,
                 fileName: proof.fileName ?? "Payment proof.pdf",
+                datePaid: proof.datePaid,
                 note: proof.note,
                 reviewedBy: proof.reviewedBy,
                 reviewedAt: proof.reviewedAt,
@@ -156,6 +157,7 @@ export class MonthlyContributionService {
                 status: latestProof.status,
                 fileUrl: latestProof.fileUrl,
                 fileName: latestProof.fileName ?? "Payment proof.pdf",
+                datePaid: latestProof.datePaid,
                 note: latestProof.note,
                 reviewedAt: latestProof.reviewedAt,
                 reviewedBy: latestProof.reviewedBy,
@@ -168,6 +170,9 @@ export class MonthlyContributionService {
             fileName: proof.fileName ?? "Payment proof.pdf",
             url: proof.fileUrl,
             uploadedAt: proof.createdAt,
+            datePaid: proof.datePaid,
+            status: proof.status,
+            uploadedByUserId: proof.uploadedBy,
             note: proof.note,
             reviewedAt: proof.reviewedAt,
             reviewedByName: (() => {
@@ -234,6 +239,8 @@ export class MonthlyContributionService {
         MonthlyContributionId: contribution._id,
         uploadedBy: userId,
         fileUrl: uploadedFile.fileUrl,
+        publicId: uploadedFile.publicId,
+        datePaid: new Date(dto.datePaid),
         fileName: proofFile.originalname
       });
     } catch (error) {
@@ -250,9 +257,48 @@ export class MonthlyContributionService {
         status: paymentProof.status,
         fileUrl: paymentProof.fileUrl,
         fileName: paymentProof.fileName,
+        datePaid: paymentProof.datePaid,
         createdAt: paymentProof.createdAt
       }
     };
+  }
+
+  async deleteProof(userId: string, proofId: string) {
+    const proof = await this.paymentProofModel.findById(proofId).exec();
+    if (!proof) throw new NotFoundException("Payment proof not found");
+    if (proof.uploadedBy !== userId) {
+      throw new ForbiddenException("Only the uploader can delete this payment proof");
+    }
+    if (proof.status !== PaymentStatus.PENDING && proof.status !== PaymentStatus.REJECTED) {
+      throw new ConflictException("Reviewed payment proofs cannot be deleted");
+    }
+
+    const publicId = proof.publicId ?? this.getPublicIdFromUrl(proof.fileUrl);
+    const deletedProof = await this.paymentProofModel
+      .findOneAndDelete({
+        _id: proofId,
+        uploadedBy: userId,
+        status: proof.status
+      })
+      .exec();
+    if (!deletedProof) throw new ConflictException("This payment proof has already been reviewed or deleted");
+
+    try {
+      await this.paymentProofStorage.deleteFile(publicId);
+    } catch (error) {
+      try {
+        await this.paymentProofModel.create(deletedProof.toObject());
+      } catch (restoreError) {
+        this.logger.error(
+          `Could not restore payment proof ${proofId} after storage deletion failed`,
+          restoreError instanceof Error ? restoreError.stack : undefined
+        );
+        throw new InternalServerErrorException("Payment proof deletion failed and its record could not be restored");
+      }
+      throw error;
+    }
+
+    return { success: true, proofId };
   }
 
   async reviewForStokvel(userId: string, contributionId: string, dto: ReviewMonthlyContributionDto) {
@@ -304,7 +350,7 @@ export class MonthlyContributionService {
         );
         if (!updatedContribution) throw new NotFoundException("Monthly contribution not found");
         contributionMarkedPaid = true;
-        if (this.isOnTimePayment(contribution.month, latestProof.createdAt)) {
+        if (this.isOnTimePayment(contribution.month, latestProof.datePaid ?? latestProof.createdAt)) {
           await this.credScoreService.handleOnTimePayment(contribution.userId);
         } else {
           await this.credScoreService.handleLatePayment(contribution.userId);
@@ -353,6 +399,23 @@ export class MonthlyContributionService {
   private isOnTimePayment(month: string, uploadedAt: Date): boolean {
     const monthEnd = moment.tz(month, "YYYY-MM", "Africa/Johannesburg").endOf("month");
     return monthEnd.isValid() && moment(uploadedAt).isSameOrBefore(monthEnd);
+  }
+
+  private getPublicIdFromUrl(fileUrl: string): string {
+    try {
+      const path = new URL(fileUrl).pathname;
+      const uploadPath = path.split("/raw/upload/")[1];
+      if (!uploadPath) throw new Error("Cloudinary raw upload path is missing");
+      const publicId = uploadPath.replace(/^v\d+\//, "");
+      if (!publicId) throw new Error("Cloudinary public ID is missing");
+      return decodeURIComponent(publicId);
+    } catch (error) {
+      this.logger.error(
+        "Could not derive the Cloudinary public ID for a legacy payment proof",
+        error instanceof Error ? error.message : undefined
+      );
+      throw new BadRequestException("This payment proof cannot be removed from storage");
+    }
   }
 
   private async restorePendingContribution(contributionId: string, paidAt: Date): Promise<void> {

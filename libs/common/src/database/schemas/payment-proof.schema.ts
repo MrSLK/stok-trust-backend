@@ -25,8 +25,14 @@ export class PaymentProof {
   @Prop({ type: String, required: true })
   fileUrl: string;
 
+  @Prop({ type: String })
+  publicId?: string;
+
   @Prop({ type: String, required: true })
   fileName: string;
+
+  @Prop({ type: Date })
+  datePaid?: Date;
 
   @Prop({
     required: true,

@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException } from "@nestjs/common";
 import { getModelToken } from "@nestjs/mongoose";
 import { Test, TestingModule } from "@nestjs/testing";
 import { MonthlyContribution } from "../../libs/common/src/database/schemas/monthly-contribution.schema";
@@ -14,7 +14,14 @@ describe("MonthlyContributionService", () => {
   let service: MonthlyContributionService;
   const contributionModel = { findById: jest.fn(), findOneAndUpdate: jest.fn(), findByIdAndUpdate: jest.fn() };
   const membershipModel = { findOne: jest.fn() };
-  const paymentProofModel = { findOne: jest.fn(), findOneAndUpdate: jest.fn() };
+  const paymentProofModel = {
+    findById: jest.fn(),
+    findOne: jest.fn(),
+    findOneAndUpdate: jest.fn(),
+    findOneAndDelete: jest.fn(),
+    create: jest.fn()
+  };
+  const paymentProofStorage = { uploadPdf: jest.fn(), deleteFile: jest.fn() };
   const credScoreService = {
     handleOnTimePayment: jest.fn(),
     handleLatePayment: jest.fn(),
@@ -32,7 +39,7 @@ describe("MonthlyContributionService", () => {
         { provide: getModelToken(Stokvel.name), useValue: {} },
         { provide: getModelToken(StokvelMembership.name), useValue: membershipModel },
         { provide: getModelToken(User.name), useValue: {} },
-        { provide: PaymentProofStorageService, useValue: {} }
+        { provide: PaymentProofStorageService, useValue: paymentProofStorage }
       ]
     }).compile();
 
@@ -50,9 +57,9 @@ describe("MonthlyContributionService", () => {
       mimetype: "application/pdf"
     } as Express.Multer.File;
 
-    await expect(service.createForUser("user-1", { stokvelId: "stokvel-1", month: "2026-11", amount: 500 }, file)).rejects.toBeInstanceOf(
-      BadRequestException
-    );
+    await expect(
+      service.createForUser("user-1", { stokvelId: "stokvel-1", month: "2026-11", amount: 500, datePaid: "2026-11-30" }, file)
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 
   it("requires a reason to reject a payment", async () => {
@@ -101,7 +108,7 @@ describe("MonthlyContributionService", () => {
     expect(paymentProofModel.findOne).not.toHaveBeenCalled();
   });
 
-  it("adds an on-time trust-score event when a payment uploaded by month-end is approved", async () => {
+  it("uses the actual payment date for the on-time trust-score event", async () => {
     const contribution = {
       _id: "contribution-1",
       userId: "member-1",
@@ -111,7 +118,8 @@ describe("MonthlyContributionService", () => {
     const proof = {
       _id: "proof-1",
       status: "pending",
-      createdAt: new Date("2026-11-15T12:00:00.000Z")
+      datePaid: new Date("2026-11-30T00:00:00.000Z"),
+      createdAt: new Date("2026-12-01T12:00:00.000Z")
     };
     contributionModel.findById.mockReturnValue({
       lean: () => ({ exec: () => Promise.resolve(contribution) })
@@ -194,5 +202,60 @@ describe("MonthlyContributionService", () => {
 
     expect(credScoreService.handleRejectedPayment).toHaveBeenCalledWith("member-1");
     expect(contributionModel.findByIdAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it("deletes an unreviewed proof from the database and Cloudinary for its uploader", async () => {
+    const proof = {
+      _id: "proof-1",
+      uploadedBy: "member-1",
+      status: "pending",
+      publicId: "payment-proofs/proof-1.pdf",
+      toObject: () => ({ _id: "proof-1" })
+    };
+    paymentProofModel.findById.mockReturnValue({ exec: () => Promise.resolve(proof) });
+    paymentProofModel.findOneAndDelete.mockReturnValue({ exec: () => Promise.resolve(proof) });
+    paymentProofStorage.deleteFile.mockResolvedValue(undefined);
+
+    await expect(service.deleteProof("member-1", "proof-1")).resolves.toEqual({
+      success: true,
+      proofId: "proof-1"
+    });
+
+    expect(paymentProofModel.findOneAndDelete).toHaveBeenCalledWith({
+      _id: "proof-1",
+      uploadedBy: "member-1",
+      status: "pending"
+    });
+    expect(paymentProofStorage.deleteFile).toHaveBeenCalledWith("payment-proofs/proof-1.pdf");
+  });
+
+  it("only lets the proof uploader delete it", async () => {
+    paymentProofModel.findById.mockReturnValue({
+      exec: () =>
+        Promise.resolve({
+          uploadedBy: "member-1",
+          status: "pending",
+          publicId: "payment-proofs/proof-1.pdf"
+        })
+    });
+
+    await expect(service.deleteProof("member-2", "proof-1")).rejects.toBeInstanceOf(ForbiddenException);
+    expect(paymentProofModel.findOneAndDelete).not.toHaveBeenCalled();
+    expect(paymentProofStorage.deleteFile).not.toHaveBeenCalled();
+  });
+
+  it("does not delete reviewed proofs", async () => {
+    paymentProofModel.findById.mockReturnValue({
+      exec: () =>
+        Promise.resolve({
+          uploadedBy: "member-1",
+          status: "paid",
+          publicId: "payment-proofs/proof-1.pdf"
+        })
+    });
+
+    await expect(service.deleteProof("member-1", "proof-1")).rejects.toBeInstanceOf(ConflictException);
+    expect(paymentProofModel.findOneAndDelete).not.toHaveBeenCalled();
+    expect(paymentProofStorage.deleteFile).not.toHaveBeenCalled();
   });
 });

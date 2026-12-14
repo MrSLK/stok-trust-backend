@@ -31,6 +31,7 @@ import { CreateStokvelInviteDto } from "./dto/create-stokvel-invite.dto";
 import { UpdateStokvelInviteDto } from "./dto/update-stokvel-invite";
 import { MakeStokvelAdminDto } from "./dto/make-stokvel-admin.dto";
 import { SubmitStokvelBankingDetailsDto } from "./dto/submit-stokvel-banking-details.dto";
+import { ReviewStokvelInviteRequestDto } from "./dto/review-stokvel-invite-request.dto";
 
 @ApiTags("Stokvels")
 @Controller("stokvels")
@@ -121,6 +122,20 @@ export class StokvelController {
     @Query("searchText") searchText: string
   ) {
     return this.stokvelService.getStokvelMembers(Number(page), Number(size), searchText, stokvelId);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(SystemRole.USER, SystemRole.ADMIN)
+  @Get(":stokvelId/members/:memberUserId/profile")
+  @ApiOperation({ summary: "Get a stokvel member profile for administrators" })
+  @ApiParam({ name: "stokvelId", description: "Stokvel ID" })
+  @ApiParam({ name: "memberUserId", description: "Member user ID" })
+  getStokvelMemberProfile(
+    @Param("stokvelId") stokvelId: string,
+    @Param("memberUserId") memberUserId: string,
+    @CurrentUser() user: AuthenticatedUser
+  ) {
+    return this.stokvelService.getStokvelMemberProfile(stokvelId, memberUserId, user._id);
   }
 
   @Get(":code/get-by-code")
@@ -423,17 +438,64 @@ export class StokvelController {
   @ApiOperation({
     summary: "Invite someone to join a stokvel",
     description:
-      "Creates a stokvel-invite record and emails the invitee a link + invite code. Set role to administrator to grant admin status when the invite is accepted; only an active stokvel administrator may do this."
+      "Active members may request member invites. A stokvel administrator must approve member requests before an email is sent. Invites created by administrators are sent immediately. Only administrators may invite another administrator."
   })
   @ApiParam({ name: "stokvelId", example: "STV-2026-0001" })
-  @ApiResponse({ status: 201, description: "Invite created and email sent" })
+  @ApiResponse({ status: 201, description: "Invite sent or submitted for administrator approval" })
   @ApiResponse({ status: 400, description: "Invite already pending for this email" })
-  @ApiResponse({ status: 403, description: "Only an active stokvel administrator may grant administrator status" })
+  @ApiResponse({ status: 403, description: "An active stokvel membership is required; administrator invites require an administrator" })
   @ApiResponse({ status: 409, description: "The stokvel has reached its administrator limit" })
   @ApiResponse({ status: 404, description: "Stokvel not found" })
-  createInvite(@Param("stokvelId") stokvelId: string, @Body() dto: CreateStokvelInviteDto, @Req() req: any) {
-    const invitedBy = req.user?.userId ?? req.user?._id ?? req.user?.sub;
-    return this.stokvelService.createInvite(stokvelId, dto, invitedBy);
+  createInvite(@Param("stokvelId") stokvelId: string, @Body() dto: CreateStokvelInviteDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.stokvelService.createInvite(stokvelId, dto, user._id);
+  }
+
+  @Get("/:stokvelId/invites")
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({
+    summary: "List all invites for a stokvel",
+    description: "Active stokvel members can view paginated invites; only administrators can manage them."
+  })
+  @ApiQuery({ name: "page", required: false, type: Number, example: 1 })
+  @ApiQuery({ name: "size", required: false, type: Number, example: 10 })
+  @ApiResponse({ status: 200, description: "Paginated stokvel invites" })
+  @ApiResponse({ status: 403, description: "Only an active stokvel member can view invites" })
+  getStokvelInvites(
+    @Param("stokvelId") stokvelId: string,
+    @Query("page") page = 1,
+    @Query("size") size = 10,
+    @CurrentUser() user: AuthenticatedUser
+  ) {
+    return this.stokvelService.getStokvelInvites(stokvelId, user._id, Number(page), Number(size));
+  }
+
+  @Get("/:stokvelId/invites/pending-approval")
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: "List member invite requests awaiting administrator approval" })
+  @ApiResponse({ status: 200, description: "Pending invite requests" })
+  @ApiResponse({ status: 403, description: "Only an active stokvel administrator can view these requests" })
+  getPendingInviteRequests(@Param("stokvelId") stokvelId: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.stokvelService.getPendingInviteRequests(stokvelId, user._id);
+  }
+
+  @Put("/:stokvelId/invites/:inviteId/approval")
+  @UseGuards(JwtAuthGuard)
+  @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
+  @ApiOperation({
+    summary: "Approve or reject a member invite request",
+    description: "Approving sends the invite email. Only an active stokvel administrator may review requests."
+  })
+  @ApiBody({ type: ReviewStokvelInviteRequestDto })
+  @ApiResponse({ status: 200, description: "Invite request reviewed" })
+  @ApiResponse({ status: 403, description: "Only an active stokvel administrator can review these requests" })
+  @ApiResponse({ status: 409, description: "The invite request has already been reviewed" })
+  reviewInviteRequest(
+    @Param("stokvelId") stokvelId: string,
+    @Param("inviteId") inviteId: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: ReviewStokvelInviteRequestDto
+  ) {
+    return this.stokvelService.reviewInviteRequest(stokvelId, inviteId, user._id, dto);
   }
 
   @Put(":stokvelId/make-user-admin")

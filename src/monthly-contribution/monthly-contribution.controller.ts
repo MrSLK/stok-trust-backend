@@ -6,6 +6,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -59,11 +60,12 @@ export class MonthlyContributionController {
   @ApiBody({
     schema: {
       type: "object",
-      required: ["stokvelId", "month", "amount", "proof"],
+      required: ["stokvelId", "month", "amount", "datePaid", "proof"],
       properties: {
         stokvelId: { type: "string" },
         month: { type: "string", example: "2026-11" },
         amount: { type: "number", example: 500 },
+        datePaid: { type: "string", format: "date", example: "2026-11-30" },
         proof: { type: "string", format: "binary" }
       }
     }
@@ -81,6 +83,13 @@ export class MonthlyContributionController {
     }
 
     return this.monthlyContributionService.createForUser(user._id, dto, proof);
+  }
+
+  @Delete("proofs/:proofId")
+  @ApiOperation({ summary: "Delete the authenticated user's unreviewed payment proof" })
+  @ApiResponse({ status: 200, description: "Payment proof and stored file deleted" })
+  deleteProof(@Param("proofId") proofId: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.monthlyContributionService.deleteProof(user._id, proofId);
   }
 
   @Patch(":contributionId/review")

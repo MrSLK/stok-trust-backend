@@ -1,5 +1,5 @@
 import { Type } from "class-transformer";
-import { IsNumber, IsNotEmpty, IsString, Matches, Min } from "class-validator";
+import { IsDateString, IsNumber, IsNotEmpty, IsString, Matches, Min } from "class-validator";
 
 export class CreateMonthlyContributionDto {
   @IsString()
@@ -9,6 +9,10 @@ export class CreateMonthlyContributionDto {
   @IsString()
   @Matches(/^\d{4}-(0[1-9]|1[0-2])$/)
   month: string;
+
+  @IsDateString()
+  @IsNotEmpty()
+  datePaid: string;
 
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })

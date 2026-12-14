@@ -7,6 +7,7 @@ import { MonthlyContribution, MonthlyContributionSchema } from "./../../libs/com
 import { StokvelMembership, StokvelMembershipSchema } from "./../../libs/common/src/database/schemas/stokvel-membership.schema";
 import { StokvelInvite, StokvelInviteSchema } from "./../../libs/common/src/database/schemas/stokvel-invite.schema";
 import { User, UserSchema } from "./../../libs/common/src/database/schemas/user.schema";
+import { CredScore, CredScoreSchema } from "./../../libs/common/src/database/schemas/cred-score.schema";
 import { StokvelRepository } from "./stokvel.repository";
 import { Module } from "@nestjs/common";
 import { StokvelService } from "./stokvel.service";
@@ -23,7 +24,8 @@ import { CommunicationService } from "./../../libs/common/src/utils/send-communi
       { name: MonthlyContribution.name, schema: MonthlyContributionSchema },
       { name: StokvelMembership.name, schema: StokvelMembershipSchema },
       { name: StokvelInvite.name, schema: StokvelInviteSchema },
-      { name: User.name, schema: UserSchema }
+      { name: User.name, schema: UserSchema },
+      { name: CredScore.name, schema: CredScoreSchema }
     ]),
     StokvelMembershipModule
   ],
